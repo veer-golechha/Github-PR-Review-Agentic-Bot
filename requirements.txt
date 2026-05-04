@@ -1,0 +1,9 @@
+fastapi
+langchain
+langgraph
+PyGithub
+uvicorn
+pydantic
+python-dotenv
+pydantic-settings
+langchain-groq

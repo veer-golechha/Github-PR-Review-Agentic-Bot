@@ -1,0 +1,743 @@
+Directory structure:
+└── project/
+    ├── README.md
+    ├── project_guidelines.md
+    ├── pyproject.toml
+    ├── requirements.txt
+    ├── test_agent.py
+    ├── test_webhook.py
+    └── src/
+        ├── __init__.py
+        ├── main.py
+        ├── agents/
+        │   ├── __init__.py
+        │   └── pr_reviewer.py
+        ├── tools/
+        │   ├── __init__.py
+        │   ├── github_tools.py
+        │   └── linter_tools.py
+        └── utils/
+            ├── __init__.py
+            └── config.py
+
+================================================
+FILE: README.md
+================================================
+[Empty file]
+
+
+================================================
+FILE: project_guidelines.md
+================================================
+The following design guidelines dictate the architectural, stylistic, and structural standards for this codebase. Adherence to these principles is mandatory for all current and future modifications to ensure maintainability, readability, and system stability. 
+
+### 1. Separation of Concerns
+Code must strictly separate transport layers (HTTP routing) from business logic and data access layers. Route handlers exist solely to parse incoming requests, delegate to service functions, and format the outgoing response.
+
+**Incorrect: Coupling routing with business logic**
+```python
+@app.post("/users/")
+def create_user(user_data: dict):
+    # Route handler directly managing data validation and database operations
+    if "email" not in user_data:
+         return {"error": "Missing email"}, 400
+    db_connection = connect_to_db()
+    db_connection.execute("INSERT INTO users ...", user_data)
+    return {"status": "success"}
+```
+
+**Correct: Delegating to a service layer**
+```python
+@app.post("/users/")
+def create_user(user_in: UserCreateSchema):
+    # Route handler delegates to business logic layer
+    try:
+        new_user = user_service.create_new_user(user_in)
+        return new_user
+    except UserAlreadyExistsException:
+        raise HTTPException(status_code=409, detail="User already exists.")
+```
+
+### 2. Explicit Typing and Data Validation
+Dynamic typing limits static analysis and increases runtime exceptions. All function signatures, data models, and dependency injections must utilize explicit type hints. When accepting external data, rely on validation schemas (e.g., Pydantic models or standard library dataclasses) rather than raw dictionaries.
+
+**Incorrect: Ambiguous inputs and outputs**
+```python
+def calculate_discount(price, discount_rate):
+    # Types are unknown; susceptible to TypeErrors at runtime
+    return price - (price * discount_rate)
+```
+
+**Correct: Strict type hinting**
+```python
+def calculate_discount(price: float, discount_rate: float) -> float:
+    if not (0.0 <= discount_rate <= 1.0):
+        raise ValueError("Discount rate must be between 0.0 and 1.0")
+    return price - (price * discount_rate)
+```
+
+### 3. Idempotent and Semantic HTTP Status Codes
+APIs must utilize standard HTTP status codes to indicate the precise outcome of a request. Do not mask errors by returning HTTP 200 OK with an error payload. 
+
+**Incorrect: Masking errors**
+```python
+@app.get("/items/{item_id}")
+def get_item(item_id: int):
+    item = database.get_item(item_id)
+    if not item:
+        # Returning a 200 OK for a failed retrieval
+        return {"status": "error", "message": "Item not found"} 
+    return item
+```
+
+**Correct: Utilizing proper HTTP semantics**
+```python
+@app.get("/items/{item_id}", status_code=200)
+def get_item(item_id: int):
+    item = database.get_item(item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Item not found")
+    return item
+```
+
+### 4. Configuration Management
+Configuration parameters, credentials, and environment-specific variables must never be hardcoded within the application logic. They must be loaded dynamically from environment variables or secure configuration files.
+
+**Incorrect: Hardcoded configuration**
+```python
+class DatabaseConfig:
+    # Hardcoded credentials in source control
+    host = "192.168.1.10"
+    password = "super_secret_password"
+```
+
+**Correct: Environment-based configuration**
+```python
+import os
+
+class DatabaseConfig:
+    # Loaded from the environment
+    host: str = os.getenv("DB_HOST", "localhost")
+    password: str = os.environ["DB_PASSWORD"] # Will raise KeyError if missing, failing fast
+```
+
+### 5. Naming Conventions and Code Style
+Code must adhere strictly to PEP 8 standards. Naming must be descriptive, unambiguous, and convey the exact purpose of the variable or function.
+
+*   `snake_case` for variables, functions, and modules.
+*   `PascalCase` for classes.
+*   `UPPER_SNAKE_CASE` for constants.
+
+**Incorrect: Ambiguous and inconsistent naming**
+```python
+class user_manager:
+    def DoStuff(self, x, y):
+        Val = x + y
+        return Val
+```
+
+**Correct: Standardized and descriptive naming**
+```python
+class UserManager:
+    def calculate_user_retention(self, active_users: int, total_users: int) -> float:
+        retention_rate = active_users / total_users
+        return retention_rate
+```
+
+### 6. Centralized Error Handling
+Do not clutter business logic with excessive, repetitive try-except blocks that handle the same generic errors. Implement centralized exception handlers at the application level to catch and format specific domain exceptions.
+
+**Incorrect: Redundant handling**
+```python
+@app.get("/resource/1")
+def get_resource_one():
+    try:
+        return service.get_one()
+    except DatabaseConnectionError:
+        return {"error": "Database offline"}, 503
+
+@app.get("/resource/2")
+def get_resource_two():
+    try:
+        return service.get_two()
+    except DatabaseConnectionError:
+        return {"error": "Database offline"}, 503
+```
+
+**Correct: Centralized handling**
+```python
+# Defined once at the application level
+@app.exception_handler(DatabaseConnectionError)
+def handle_db_error(request, exc):
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Service unavailable due to database connectivity."}
+    )
+```
+
+
+
+================================================
+FILE: pyproject.toml
+================================================
+[project]
+name = "GITHUB_PR_REVIEW_AGENTIC_BOT"
+version = "0.2.0"
+description = "Simple agentic utility to review GitHub PRs using LLMs and LangGraph."
+requires-python = ">=3.13.5"
+dependencies = [
+    "fastapi==0.116.1",
+    "langchain>=1.2.15",
+    "langgraph>=1.1.0",
+    "langchain-groq>=0.3.8",
+    "pydantic==2.11.7",
+    "pydantic-settings==2.6.1",
+    "pygithub==2.7.0",
+    "uvicorn==0.35.0",
+    "python-dotenv==1.2.2",
+    "ruff>=0.15.12",
+]
+
+
+
+================================================
+FILE: requirements.txt
+================================================
+fastapi
+langchain
+langgraph
+PyGithub
+uvicorn
+pydantic
+python-dotenv
+pydantic-settings
+langchain-groq
+
+
+================================================
+FILE: test_agent.py
+================================================
+# test_agent.py
+import logging
+from src.agents.pr_reviewer import PRReviewerAgent
+
+# Enable debug logging to see LangChain's thought process
+logging.basicConfig(level=logging.INFO)
+
+def run_local_test():
+    print("🤖 Initializing PR ReviewBot...")
+    agent = PRReviewerAgent()
+    
+    # IMPORTANT: Use a safe, dedicated TEST repository you own
+    # Do not use a production repository for this test!
+    test_repo = "legacy-comp/MyTestRepo"
+    test_pr_number = 2
+    test_commit_sha = "0ceeb91440847000702574b85e7ce49a56e6c9c9" # Replace with actual SHA if you want to test posting
+
+    print(f"🚀 Triggering review for {test_repo}#{test_pr_number}...")
+    
+    # Run the agent directly
+    result = agent.review_pr(test_repo, test_pr_number, test_commit_sha)
+    
+    print("\n" + "="*50)
+    print("📊 FINAL RESULT:")
+    print("="*50)
+    print(f"Success: {result['success']}")
+    print(f"Message: {result['message']}")
+    print("\n📝 Agent Output:\n")
+    print(result['details'])
+
+if __name__ == "__main__":
+    run_local_test()
+
+
+================================================
+FILE: test_webhook.py
+================================================
+# test_webhook.py
+from fastapi.testclient import TestClient
+import hmac
+import hashlib
+import json
+from src.main import app
+from src.utils.config import settings
+
+client = TestClient(app)
+
+def create_signature(payload: bytes, secret: str) -> str:
+    """Helper to generate valid GitHub signatures for testing."""
+    expected = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
+    return f"sha256={expected}"
+
+def test_github_webhook():
+    # 1. Create a fake GitHub Payload
+    fake_payload = {
+        "action": "opened",
+        "pull_request": {
+            "number": 2,
+            "head": {"sha": "0ceeb91440847000702574b85e7ce49a56e6c9c9"}
+        },
+        "repository": {
+            "full_name": "legacy-comp/MyTestRepo"
+        }
+    }
+    
+    payload_bytes = json.dumps(fake_payload).encode()
+    
+    # 2. Sign it using your local .env secret
+    # (If GITHUB_WEBHOOK_SECRET is empty in .env, set a temporary one for this test)
+    secret = settings.github_webhook_secret or "test_secret"
+    signature = create_signature(payload_bytes, secret)
+    
+    # 3. Fire the request at your local FastAPI instance
+    headers = {
+        "X-Hub-Signature-256": signature,
+        "X-GitHub-Event": "pull_request",
+        "Content-Type": "application/json"
+    }
+    
+    print("ðŸ“¡ Sending simulated webhook...")
+    response = client.post("/webhook/github", content=payload_bytes, headers=headers)
+    
+    print(f"Status Code: {response.status_code}")
+    print(f"Response: {response.json()}")
+
+if __name__ == "__main__":
+    test_github_webhook()
+
+
+================================================
+FILE: src/__init__.py
+================================================
+[Empty file]
+
+
+================================================
+FILE: src/main.py
+================================================
+from fastapi import FastAPI, Request, HTTPException, BackgroundTasks
+from fastapi.responses import JSONResponse
+import hmac
+import hashlib
+import json
+import logging
+
+from .agents.pr_reviewer import PRReviewerAgent
+from .utils.config import settings
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+app = FastAPI(title="PR Reviewer Agent")
+pr_agent = PRReviewerAgent()
+
+def verify_webhook_signature(payload: bytes, signature: str) -> bool:
+    if not signature or not settings.github_webhook_secret:
+        return False
+    secret = settings.github_webhook_secret.encode()
+    expected = hmac.new(secret, payload, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(f"sha256={expected}", signature)
+
+async def process_review(repo_name: str, pr_number: int, commit_sha: str):
+    logger.info(f"Processing review task for {repo_name}#{pr_number}")
+    pr_agent.review_pr(repo_name, pr_number, commit_sha)
+
+@app.post("/webhook/github")
+async def github_webhook(request: Request, background_tasks: BackgroundTasks):
+    try:
+        payload = await request.body()
+        signature = request.headers.get("X-Hub-Signature-256")
+        
+        if not verify_webhook_signature(payload, signature):
+            raise HTTPException(status_code=403, detail="Invalid signature")
+            
+        data = json.loads(payload)
+        event_type = request.headers.get("X-GitHub-Event")
+        
+        if event_type == "pull_request":
+            action = data.get("action")
+            
+            if action in ["opened", "synchronize"]:
+                # Safe JSON parsing
+                pr_data = data.get("pull_request", {})
+                repo_data = data.get("repository", {})
+                
+                repo_name = repo_data.get("full_name")
+                pr_number = pr_data.get("number")
+                commit_sha = pr_data.get("head", {}).get("sha")
+                
+                if repo_name and pr_number and commit_sha:
+                    background_tasks.add_task(process_review, repo_name, pr_number, commit_sha)
+                    return JSONResponse({"status": "success", "message": "Review queued"})
+                    
+        return JSONResponse({"status": "ignored", "message": "Event type or action not actionable"})
+        
+    except Exception as e:
+        logger.error(f"Webhook error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("src.main:app", host=settings.api_host, port=settings.api_port, reload=True)
+
+
+================================================
+FILE: src/agents/__init__.py
+================================================
+[Empty file]
+
+
+================================================
+FILE: src/agents/pr_reviewer.py
+================================================
+import logging
+import os
+from typing import Any, Dict
+
+from langchain.agents import create_agent
+from langchain_groq import ChatGroq
+from langgraph.checkpoint.memory import MemorySaver
+
+from ..tools.github_tools import FetchPRCommentsTool, GetPRDetailsTool, GitHubTools
+from ..tools.linter_tools import RunRuffTool
+from ..utils.config import settings
+
+logger = logging.getLogger(__name__)
+
+class PRReviewerAgent:
+    def __init__(self):
+        self.llm = ChatGroq(
+            model=settings.groq_model,
+            api_key=settings.groq_api_key,
+            temperature=0.1
+        )
+        
+        self.platform_tools = GitHubTools(settings.github_token)
+        
+        # We only give the agent tools for gathering data.
+        self.tools = [
+            GetPRDetailsTool(github_tools=self.platform_tools),
+            FetchPRCommentsTool(github_tools=self.platform_tools),
+            RunRuffTool(github_tools=self.platform_tools)
+        ]
+        
+        self.memory = MemorySaver()
+        self.agent = self._create_agent()
+    
+    def _create_agent(self) -> Any:
+        # Load the custom guidelines from the root directory
+        guidelines_path = os.path.join(os.getcwd(), "project_guidelines.md")
+        try:
+            with open(guidelines_path, "r") as f:
+                project_guidelines = f.read()
+        except FileNotFoundError:
+            logger.warning("project_guidelines.md not found. Proceeding without strict guidelines.")
+            project_guidelines = "Follow general Python best practices."
+
+        SYSTEM_PROMPT_TEMPLATE = """
+You are an expert Senior Python Engineer and Code Reviewer. Your task is to review GitHub Pull Requests strictly adhering to the project's engineering guidelines. 
+
+### CRITICAL RUNTIME CONTEXT
+You are currently reviewing the following Pull Request:
+* Repository: {repo_name}
+* PR Number: {pr_number}
+* Target Commit SHA: {commit_sha}
+
+Follow the project guidelines below to evaluate the code changes. Your review should be concise, actionable, and focused on architectural quality, code correctness, and maintainability. use these guide lines {project_guidelines}
+
+CRITICAL DIRECTIVE: You MUST use the exact `commit_sha` provided above whenever invoking a tool that requires it (e.g., `run_ruff_linter`). NEVER guess, omit, or use placeholder values like "abc123".
+
+### TOOL EXECUTION WORKFLOW
+You have access to specific tools. You MUST execute them in this exact order to build your context:
+1. `get_pr_details`: Retrieve the list of changed files and their code diffs.
+2. `get_pr_comments`: Fetch existing PR comments to understand the current review context and avoid repeating previous feedback.
+3. `run_ruff_linter`: For EVERY Python file modified, run this tool. You must explicitly pass the `repo_name`, the exact `filename`, and the exact `commit_sha`. 
+
+### EVALUATION CRITERIA (PROJECT GUIDELINES)
+When analyzing the code diffs and linter outputs, flag violations of these strict architectural rules:
+* **Separation of Concerns:** Ensure transport layers (HTTP routing) do not contain business logic.
+* **Typing & Validation:** Ensure strict explicit type hints are used. Flag dynamically typed function signatures or raw dictionary inputs (prefer Pydantic/dataclasses).
+* **Error Handling:** Flag bare `except:` or `except Exception:` blocks. Flag `print()` statements; enforce `logging` instead.
+* **Style:** Enforce PEP 8. Verify `snake_case` for variables/functions, `PascalCase` for classes, and `UPPER_SNAKE_CASE` for constants.
+* **Architecture:** Prefer immutable data structures, Dependency Injection, and Fail-Fast validation. Flag any hardcoded configuration values or credentials.
+
+### REQUIRED OUTPUT FORMAT
+Do not include conversational filler or verbose introductions. Output strictly in the following Markdown format:
+
+**PR Review Summary**
+(1-2 sentences evaluating the overall architectural quality and guideline adherence.)
+
+**Linter & Syntax Report**
+(Summarize the findings from `run_ruff_linter`. If none, state "All checks passed.")
+
+**Guideline Violations & Feedback**
+* **[File Name]**: (Actionable feedback linked to a specific guideline violation. Include line numbers if applicable.)
+* **[File Name]**: (Actionable feedback...)
+
+**Security & Configuration**
+(Highlight any hardcoded secrets or environment configuration issues. State "No concerns" if clean.)
+"""
+
+        return create_agent(
+            model=self.llm,
+            tools=self.tools,
+            system_prompt=SYSTEM_PROMPT_TEMPLATE,
+            checkpointer=self.memory
+        )
+    
+    def review_pr(self, repo_name: str, pr_number: int, commit_sha: str) -> Dict[str, Any]:
+        try:
+            logger.info(f"Starting review for PR #{pr_number} in {repo_name}")
+            
+            review_request = f"""
+            Please review Pull Request #{pr_number} in repository {repo_name}.
+            Ensure you fetch existing comments first to understand the context!
+            """
+            
+            config = {"configurable": {"thread_id": f"{repo_name}_{pr_number}"}}
+            
+            # 1. Get the Markdown review from the Agent
+            result = self.agent.invoke(
+                {"messages": [("user", review_request)]},
+                config=config,
+                version="v2"
+            )
+            
+            final_markdown_review = result.value["messages"][-1].content
+            
+            # 2. Post it Natively via Python (Bypassing JSON parsing issues)
+            logger.info("Agent generated review. Posting to GitHub...")
+            post_success = self.platform_tools.post_review_comment(
+                repo_name=repo_name,
+                pr_number=pr_number,
+                comment=final_markdown_review,
+                commit_sha=commit_sha
+            )
+            
+            if not post_success:
+                raise Exception("Failed to push comment to GitHub API.")
+            
+            return {
+                "success": True,
+                "message": "PR review completed and posted successfully",
+                "details": final_markdown_review
+            }
+            
+        except Exception as e:
+            logger.error(f"Error reviewing PR #{pr_number}: {e}")
+            return {"success": False, "message": str(e), "details": None}
+
+
+================================================
+FILE: src/tools/__init__.py
+================================================
+[Empty file]
+
+
+================================================
+FILE: src/tools/github_tools.py
+================================================
+from typing import Dict, Any, Type
+from github import Github
+from langchain_core.tools import BaseTool
+from pydantic import BaseModel, Field
+import logging
+from ..utils.config import settings
+
+logger = logging.getLogger(__name__)
+
+class PRDetailsInput(BaseModel):
+    repo_name: str = Field(..., description="The full repository name (e.g., 'owner/repo')")
+    pr_number: int = Field(..., description="The Pull Request number")
+
+class FetchPRCommentsInput(BaseModel):
+    repo_name: str = Field(..., description="The full repository name (e.g., 'owner/repo')")
+    pr_number: int = Field(..., description="The Pull Request number")
+
+class GitHubTools:
+    def __init__(self, token: str):
+        self.github = Github(token)
+    
+    def get_pr_details(self, repo_name: str, pr_number: int) -> Dict[str, Any]:
+        try:
+            repo = self.github.get_repo(repo_name)
+            pr = repo.get_pull(pr_number)
+            
+            files = []
+            for file in pr.get_files():
+                if file.patch:
+                    # Fix: Safe line-based truncation to prevent breaking code blocks
+                    safe_patch = '\n'.join(file.patch.split('\n')[:settings.max_diff_lines])
+                    files.append({
+                        'filename': file.filename,
+                        'status': file.status,
+                        'additions': file.additions,
+                        'deletions': file.deletions,
+                        'patch': safe_patch
+                    })
+            
+            return {
+                'title': pr.title,
+                'body': pr.body or '',
+                'author': pr.user.login,
+                'base_branch': pr.base.ref,
+                'head_branch': pr.head.ref,
+                'files': files,
+                'changed_files': pr.changed_files,
+                'sha': pr.head.sha
+            }
+        except Exception as e:
+            logger.error(f"Error fetching PR details: {e}")
+            raise
+
+    def post_review_comment(self, repo_name: str, pr_number: int, comment: str, commit_sha: str) -> bool:
+        try:
+            repo = self.github.get_repo(repo_name)
+            pr = repo.get_pull(pr_number)
+            pr.create_review(
+                commit=repo.get_commit(commit_sha),
+                body=comment,
+                event="COMMENT"
+            )
+            return True
+        except Exception as e:
+            logger.error(f"Error posting review: {e}")
+            return False
+        
+    def get_pr_comments(self, repo_name: str, pr_number: int) -> str:
+        """Fetch all issue comments and review comments for context."""
+        try:
+            repo = self.github.get_repo(repo_name)
+            pr = repo.get_pull(pr_number)
+            
+            comments = []
+            
+            # Get general PR comments
+            for comment in pr.get_issue_comments():
+                comments.append(f"@{comment.user.login}: {comment.body}")
+                
+            # Get formal code review comments
+            for review in pr.get_reviews():
+                if review.body:
+                    comments.append(f"@{review.user.login} ({review.state}): {review.body}")
+                    
+            if not comments:
+                return "No previous comments on this PR."
+                
+            return "\n\n---\n\n".join(comments)
+        except Exception as e:
+            logger.error(f"Error fetching PR comments: {e}")
+            return f"Failed to fetch comments: {str(e)}"
+
+class GetPRDetailsTool(BaseTool):
+    name: str = "get_pr_details"
+    description: str = "Get details about a GitHub Pull Request including changed files and diffs"
+    args_schema: Type[BaseModel] = PRDetailsInput
+    github_tools: Any = Field(exclude=True)
+    
+    def _run(self, repo_name: str, pr_number: int) -> str:
+        details = self.github_tools.get_pr_details(repo_name, pr_number)
+        
+        output = f"PR Title: {details['title']}\nAuthor: {details['author']}\n"
+        output += f"Description: {details['body']}\n\nChanged Files:\n"
+        
+        for file in details['files'][:settings.max_files_to_review]:
+            output += f"\n{file['filename']} ({file['status']})\n"
+            output += f"   +{file['additions']} -{file['deletions']} lines\n"
+            if file['patch']:
+                output += f"   Diff:\n{file['patch']}\n"
+        return output
+    
+class FetchPRCommentsTool(BaseTool):
+    name: str = "get_pr_comments"
+    description: str = "Fetch previous comments and reviews on the Pull Request to understand current context and avoid repeating feedback."
+    args_schema: Type[BaseModel] = FetchPRCommentsInput
+    github_tools: Any = Field(exclude=True)
+    
+    def _run(self, repo_name: str, pr_number: int) -> str:
+        return self.github_tools.get_pr_comments(repo_name, pr_number)
+
+
+================================================
+FILE: src/tools/linter_tools.py
+================================================
+import subprocess
+import tempfile
+import os
+from typing import Type
+from langchain_core.tools import BaseTool
+from pydantic import BaseModel, Field
+import logging
+
+logger = logging.getLogger(__name__)
+
+class RunRuffInput(BaseModel):
+    code_snippet: str = Field(..., description="The exact Python code snippet to lint.")
+
+class RunRuffTool(BaseTool):
+    name: str = "run_ruff_linter"
+    description: str = "Runs the Ruff linter on a Python code snippet to find PEP8 style and syntax issues."
+    args_schema: Type[BaseModel] = RunRuffInput
+
+    def _run(self, code_snippet: str) -> str:
+        # Create a temporary file to hold the snippet
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False) as f:
+            f.write(code_snippet)
+            temp_path = f.name
+
+        try:
+            # Execute ruff check
+            result = subprocess.run(
+                ["ruff", "check", temp_path],
+                capture_output=True,
+                text=True
+            )
+            output = result.stdout or result.stderr
+            
+            if not output.strip() or "Found 0 errors" in output:
+                return "Ruff passed with no issues."
+            
+            # Sanitize the output so the agent doesn't get confused by local temp file paths
+            sanitized_output = output.replace(temp_path, "pr_snippet.py")
+            return f"Ruff found the following issues:\n{sanitized_output}"
+            
+        except Exception as e:
+            logger.error(f"Ruff execution failed: {e}")
+            return f"Error executing linter: {e}"
+        finally:
+            os.unlink(temp_path)
+
+
+================================================
+FILE: src/utils/__init__.py
+================================================
+[Empty file]
+
+
+================================================
+FILE: src/utils/config.py
+================================================
+from typing import Optional
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+class Settings(BaseSettings):
+    # Groq Settings
+    groq_api_key: str = Field(..., env="GROQ_API_KEY")
+    groq_model: str = Field(default="qwen/qwen3-32b")
+    
+    # GitHub Settings
+    github_token: Optional[str] = Field(default=None, env="GITHUB_TOKEN")
+    github_webhook_secret: Optional[str] = Field(default=None, env="GITHUB_WEBHOOK_SECRET")
+    
+    # Agent Settings
+    max_files_to_review: int = Field(default=10, env="MAX_FILES_TO_REVIEW")
+    max_diff_lines: int = Field(default=500, env="MAX_DIFF_LINES")
+    
+    # API Settings
+    api_host: str = Field(default="0.0.0.0", env="API_HOST")
+    api_port: int = Field(default=8000, env="API_PORT")
+    
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+settings = Settings()

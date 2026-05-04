@@ -1,0 +1,17 @@
+[project]
+name = "GITHUB_PR_REVIEW_AGENTIC_BOT"
+version = "0.2.0"
+description = "Simple agentic utility to review GitHub PRs using LLMs and LangGraph."
+requires-python = ">=3.13.5"
+dependencies = [
+    "fastapi==0.116.1",
+    "langchain>=1.2.15",
+    "langgraph>=1.1.0",
+    "langchain-groq>=0.3.8",
+    "pydantic==2.11.7",
+    "pydantic-settings==2.6.1",
+    "pygithub==2.7.0",
+    "uvicorn==0.35.0",
+    "python-dotenv==1.2.2",
+    "ruff>=0.15.12",
+]
